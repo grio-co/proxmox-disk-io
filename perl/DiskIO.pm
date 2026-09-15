@@ -232,12 +232,39 @@ sub disk_mounts {
     return \@mounts;
 }
 
-sub _smart_one {
-    my ($dev, $kind) = @_;
+# Rated maximum operating temperature, by model prefix. A flat spinner
+# threshold warns early on drives rated higher than the Seagates: the shucked
+# WD120EDAZ is good to 65C and was warning at 55 alongside Exos drives rated
+# to 60. Values are the manufacturer's rated ceiling; warn sits a couple of
+# degrees below so there is room to react.
+#
+# Deliberately NOT raised to match observed running temperatures. On
+# 2026-09-14 the pool was reading 36-58C, and the claim elsewhere that these
+# drives "run 60-74C" turned out to have no data behind it - nothing on this
+# box recorded temperature over time. Setting the ceiling above the rated
+# maximum would mean no warning at all during the one failure mode a USB
+# spinner pool is most exposed to.
+my %TEMP_LIMITS = (
+    'WDC WD120EDAZ' => [ 58, 65 ],
+    # Seagate Exos (ST14000NM0121), BarraCuda (ST8000DM004) and FireCuda
+    # (ST2000LX001) are all rated 60C and take the spinner default below.
+);
 
+sub _temp_limits {
+    my ($model, $kind) = @_;
     # Flash runs hot by design: an NVMe at 66C is normal, a spinner at 66C is
     # cooking. One flat threshold would cry wolf on every SSD in the box.
-    my ($t_warn, $t_crit) = ($kind && $kind ne 'hdd') ? (70, 80) : (55, 60);
+    return (70, 80) if $kind && $kind ne 'hdd';
+    if (defined $model) {
+        for my $prefix (sort keys %TEMP_LIMITS) {
+            return @{ $TEMP_LIMITS{$prefix} } if index($model, $prefix) == 0;
+        }
+    }
+    return (55, 60);
+}
+
+sub _smart_one {
+    my ($dev, $kind) = @_;
 
     my ($json) = smart_probe($dev, '-A', '-H', '-i');
     return undef if !$json;
@@ -291,6 +318,9 @@ sub _smart_one {
     # when the cache is read - otherwise the panel would show a 10-minute-old
     # temperature next to a live one.
     $row->{problems} = \@problems;
+    # Resolved here rather than at the top of the sub because the model is only
+    # known once smartctl has answered.
+    my ($t_warn, $t_crit) = _temp_limits($row->{model}, $kind);
     $row->{t_warn} = $t_warn;
     $row->{t_crit} = $t_crit;
     $row->{state} =
