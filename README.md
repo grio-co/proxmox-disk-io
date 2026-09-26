@@ -202,7 +202,18 @@ cd proxmox-disk-io
 sudo ./scripts/install.sh
 ```
 
-Re-run it after every `pve-manager` upgrade, or the panel quietly disappears.
+**Re-run it after every `apt upgrade` that touches `pve-manager`**, or the
+panel quietly disappears: the upgrade puts stock copies of the two edited
+files back. Re-running is safe at any time. The integration step is
+idempotent, so on a node that is already wired up it changes nothing, and it
+detects the reverted edits by their marker and puts them back. To check:
+
+```bash
+/usr/share/pve-disk-io/integrate.sh status
+```
+
+Both lines should say `yes`. `no` means an upgrade has reverted the edit and
+`integrate.sh patch` (or the installer) needs running again.
 
 ### Either way
 
@@ -227,7 +238,12 @@ Month and Year accumulate from install.
 | read | `/etc/smart-exclude` — optional, drives to skip when polling SMART |
 
 Pristine copies of the two edited files are kept in
-`/var/backups/pve-disk-io/`.
+`/var/backups/pve-disk-io/`. Each edit carries a `pve-disk-io-integrate`
+marker; `integrate.sh patch` checks for it before touching anything, so it is
+a no-op where the edit is already in place and re-applies it where a
+`pve-manager` upgrade has removed it. When it finds a stock file it also
+refreshes the pristine copy, so an uninstall after an upgrade restores the
+current stock file rather than the one from before.
 
 **`pvemanagerlib.js` is deliberately never patched.** The panel adds itself to
 the node menu, the guest menus and both Summary pages with runtime
@@ -484,6 +500,16 @@ picker lives in the chart header it replaces — defer the rebuild), and
 `Proxmox.data.UpdateStore.startUpdate()` will not load until
 `Proxmox.Utils.authOK()` is true, which is worth knowing when a store looks
 stuck at zero records in a harness.
+
+### Tests and lint
+
+`prove -l t/` runs the unit tests for the parsing and attribution code in
+`perl/DiskIO.pm` against recorded `/proc/diskstats`, `smartctl -j`, SCT
+temperature and udev output under `t/fixtures/`. `lib/PVE/` holds symlinks to
+the modules under their installed names, so `-l` finds them the way the node
+does. `perlcritic lib bin t` (settings in `.perlcriticrc`) and `shellcheck` on
+the shell scripts complete what CI runs (`.github/workflows/ci.yml`);
+`libjson-perl` and `libperl-critic-perl` are the only packages needed.
 
 ## License
 

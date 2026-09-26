@@ -1,0 +1,77 @@
+name: Release
+
+# Pushing a v* tag builds the source tarball and the .deb, checksums them and
+# publishes a GitHub release with the matching CHANGELOG section as its notes.
+# The .deb is what contrib/community-scripts/pve-disk-io.sh downloads, so its
+# name must stay pve-disk-io_<version>_all.deb.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Perl dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libjson-perl
+
+      - name: Run tests
+        run: prove -l t/
+
+      - name: Check the tag against the package version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          version="$(awk -F': ' '/^Version:/ {print $2}' packaging/debian/control)"
+          if [ "$tag" != "$version" ]; then
+            echo "tag v$tag does not match packaging/debian/control Version: $version" >&2
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Build the source tarball
+        run: |
+          name="pve-disk-io-${VERSION}"
+          mkdir -p dist
+          git archive --format=tar --prefix="$name/" "$GITHUB_SHA" \
+            bin js perl scripts systemd packaging README.md LICENSE CHANGELOG.md \
+            | gzip -9n > "dist/$name.tar.gz"
+          tar -tzf "dist/$name.tar.gz"
+
+      - name: Build the Debian package
+        run: ./packaging/build-deb.sh
+
+      - name: Generate checksums
+        working-directory: dist
+        run: |
+          sha256sum -- *.tar.gz *.deb > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          awk -v ver="$VERSION" '
+            /^## \[/ { printing = ($0 ~ "^## \\[" ver "\\]") ; next }
+            printing { print }
+          ' CHANGELOG.md > dist/notes.md
+          if [ ! -s dist/notes.md ]; then
+            echo "No CHANGELOG.md section for $VERSION; the release notes will be generated from commits." >&2
+          fi
+
+      - name: Create the GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: pve-disk-io ${{ env.VERSION }}
+          body_path: dist/notes.md
+          generate_release_notes: true
+          files: |
+            dist/pve-disk-io-${{ env.VERSION }}.tar.gz
+            dist/pve-disk-io_${{ env.VERSION }}_all.deb
+            dist/SHA256SUMS

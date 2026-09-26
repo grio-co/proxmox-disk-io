@@ -1,0 +1,15 @@
+# Perl::Critic configuration, used by CI and by hand:
+#
+#     perlcritic lib bin t
+#
+# lib/ holds the modules under their installed names (lib/PVE/DiskIO.pm is a
+# symlink to perl/DiskIO.pm), so the package/filename policy sees the same
+# tree the node does.
+
+severity = 5
+
+# The modules return an explicit undef on purpose to say "no such file" or
+# "not cached", and every caller reads the result in scalar context. Turning
+# them into a bare `return` would change what a list-context caller sees, so
+# the policy is switched off rather than the code rewritten.
+[-Subroutines::ProhibitExplicitReturnUndef]

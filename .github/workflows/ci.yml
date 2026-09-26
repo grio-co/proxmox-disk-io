@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Perl tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Perl dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libjson-perl
+
+      - name: Compile the module
+        run: perl -Ilib -c lib/PVE/DiskIO.pm
+
+      - name: Run tests
+        run: prove -l t/
+
+  perlcritic:
+    name: perlcritic
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install perlcritic
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libperl-critic-perl
+
+      - name: Run perlcritic
+        # Severity and exclusions come from .perlcriticrc at the repo root.
+        run: perlcritic lib bin t
+
+  shellcheck:
+    name: shellcheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install shellcheck
+        run: |
+          if ! command -v shellcheck >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends shellcheck
+          fi
+          shellcheck --version
+
+      - name: Run shellcheck
+        # Every *.sh in the tree, plus the Debian maintainer scripts, which are
+        # bash without the extension.
+        run: |
+          git ls-files -z '*.sh' packaging/debian/postinst packaging/debian/prerm packaging/debian/postrm \
+            | xargs -0 shellcheck
