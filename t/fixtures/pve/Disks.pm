@@ -1,4 +1,4 @@
-package PVE::API2::Disks;
+package PVE::API2::Disks; ## no critic (RequireFilenameMatchesPackage) - a fixture, not the installed file
 
 # Trimmed from pve-manager's /usr/share/perl5/PVE/API2/Disks.pm: the module
 # and register_method lines integrate.sh keys on, with the rest of the file
