@@ -1,0 +1,4 @@
+smartctl 7.3 2022-02-28 r5338 [x86_64-linux-6.14.8-2-pve] (local build)
+Copyright (C) 2002-22, Bruce Allen, Christian Franke, www.smartmontools.org
+
+Device is in STANDBY mode, exit(2)

@@ -485,6 +485,16 @@ picker lives in the chart header it replaces — defer the rebuild), and
 `Proxmox.Utils.authOK()` is true, which is worth knowing when a store looks
 stuck at zero records in a harness.
 
+### Tests and lint
+
+`prove -l t/` runs the unit tests for the parsing and attribution code in
+`perl/DiskIO.pm` against recorded `/proc/diskstats`, `smartctl -j`, SCT
+temperature and udev output under `t/fixtures/`. `lib/PVE/` holds symlinks to
+the modules under their installed names, so `-l` finds them the way the node
+does. `perlcritic lib bin t` (settings in `.perlcriticrc`) and `shellcheck` on
+the shell scripts complete what CI runs (`.github/workflows/ci.yml`);
+`libjson-perl` and `libperl-critic-perl` are the only packages needed.
+
 ## License
 
 MIT. See [packaging/debian/copyright](packaging/debian/copyright).

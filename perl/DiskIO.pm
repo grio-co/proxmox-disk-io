@@ -14,6 +14,7 @@ use warnings;
 use File::Basename qw(basename dirname);
 use File::Path qw(make_path);
 use POSIX ();
+use Time::HiRes ();
 use Fcntl qw(LOCK_EX LOCK_NB LOCK_UN);
 use JSON qw(decode_json encode_json);
 
@@ -58,8 +59,13 @@ sub listdir {
 # which for a USB bridge describes the bridge rather than the drive behind it.
 sub udev_props {
     my ($devno) = @_;
+    return parse_udev_props(slurp("/run/udev/data/b$devno"));
+}
+
+# The E: lines of one /run/udev/data/b<major>:<minor> record, as a hash.
+sub parse_udev_props {
+    my ($data) = @_;
     my $props = {};
-    my $data = slurp("/run/udev/data/b$devno");
     return $props if !defined($data);
     for my $line (split(/\n/, $data)) {
         next if $line !~ /^E:([^=]+)=(.*)$/;
@@ -235,12 +241,21 @@ sub disk_mounts {
 sub _smart_one {
     my ($dev, $kind) = @_;
 
+    my ($json) = smart_probe($dev, '-A', '-H', '-i');
+    return undef if !$json;
+
+    return parse_smart($json, $kind);
+}
+
+# Turn one decoded `smartctl -j -A -H -i` document into the cache row the
+# panel reads. Pure: everything it needs is in the JSON, which is what makes
+# it testable against recorded smartctl output.
+sub parse_smart {
+    my ($json, $kind) = @_;
+
     # Flash runs hot by design: an NVMe at 66C is normal, a spinner at 66C is
     # cooking. One flat threshold would cry wolf on every SSD in the box.
     my ($t_warn, $t_crit) = ($kind && $kind ne 'hdd') ? (70, 80) : (55, 60);
-
-    my ($json) = smart_probe($dev, '-A', '-H', '-i');
-    return undef if !$json;
 
     my $row = {
         passed => $json->{smart_status}->{passed} ? 1 : (defined($json->{smart_status}->{passed}) ? 0 : undef),
@@ -315,20 +330,26 @@ sub _smart_excluded {
     return 0 if !defined($dev);
     my $mtime = (stat($SMART_EXCLUDE_FILE))[9] // 0;
     if ($mtime != $_excl_mtime) {
-        %_excl = ();
         $_excl_mtime = $mtime;
-        if (open(my $fh, '<', $SMART_EXCLUDE_FILE)) {
-            while (my $line = <$fh>) {
-                $line =~ s/#.*//; $line =~ s/^\s+|\s+$//g;
-                next if $line eq '';
-                $line =~ s{^.*/}{};
-                $_excl{$line} = 1;
-            }
-            close($fh);
-        }
+        %_excl = %{ parse_smart_exclude(slurp($SMART_EXCLUDE_FILE)) };
     }
     (my $base = $dev) =~ s{^.*/}{};
     return $_excl{$base} ? 1 : 0;
+}
+
+# The contents of /etc/smart-exclude as { basename => 1 }. Blank lines and
+# '#' comments are ignored, and a path is reduced to its basename so that
+# 'sdh', '/dev/sdh' and a by-id link all mean the same drive.
+sub parse_smart_exclude {
+    my ($text) = @_;
+    my %excl;
+    for my $line (split(/\n/, $text // '')) {
+        $line =~ s/#.*//; $line =~ s/^\s+|\s+$//g;
+        next if $line eq '';
+        $line =~ s{^.*/}{};
+        $excl{$line} = 1;
+    }
+    return \%excl;
 }
 
 sub smart_refresh {
@@ -394,10 +415,8 @@ sub temp_refresh {
             my $cmd = join(' ', 'smartctl', '-n', 'standby', '-l', 'scttempsts',
                 @$args, "/dev/$dev", '2>/dev/null');
             my $out_txt = qx{$cmd} // '';
-            if ($out_txt =~ /Current Temperature:\s+(\d+)/) {
-                $temp = $1 + 0;
-                last;
-            }
+            $temp = parse_sct_temperature($out_txt);
+            last if defined $temp;
         }
         $out->{disks}->{$dev} = $temp if defined $temp;
     }
@@ -412,6 +431,15 @@ sub temp_refresh {
         return undef;
     }
     return scalar keys %{ $out->{disks} };
+}
+
+# The drive temperature from `smartctl -l scttempsts` text output, or undef
+# when there is none (drive in standby, no SCT support, or an error).
+sub parse_sct_temperature {
+    my ($text) = @_;
+    return undef if !defined($text);
+    return $1 + 0 if $text =~ /Current Temperature:\s+(\d+)/;
+    return undef;
 }
 
 sub temp_cache {
@@ -464,10 +492,17 @@ sub smart_status {
 }
 
 sub diskstats {
+    return parse_diskstats(slurp('/proc/diskstats') // '');
+}
+
+# Parse the text of /proc/diskstats. Lines with fewer than the 14 fields of
+# the original format are skipped; the discard and flush columns added by
+# later kernels are read when present and reported as 0 otherwise.
+sub parse_diskstats {
+    my ($data) = @_;
     my $stats = {};
 
-    my $data = slurp('/proc/diskstats') // '';
-    for my $line (split(/\n/, $data)) {
+    for my $line (split(/\n/, $data // '')) {
         $line =~ s/^\s+//;
         my @f = split(/\s+/, $line);
         next if scalar(@f) < 14;
@@ -1088,7 +1123,7 @@ sub smart_action {
     for (1 .. 50) {
         $pid = slurp_trim($pidfile);
         last if defined($pid) && $pid =~ /^\d+$/;
-        select(undef, undef, undef, 0.02);
+        Time::HiRes::sleep(0.02);
     }
     die "job failed to start\n" if !defined($pid) || $pid !~ /^\d+$/;
 
