@@ -20,11 +20,20 @@ case "$1" in
             systemctl start pve-disk-io-collector.service || true
         fi
 
-        # Only bounce the API when it is actually running, so installing on a
-        # node that is mid-boot does not fail.
-        for unit in pvedaemon pveproxy; do
-            if systemctl is-active --quiet "$unit"; then
-                systemctl restart "$unit" || true
+        # Reload, never restart. A `systemctl restart pveproxy` severs the
+        # websocket behind the node Shell -- including the one the GUI's
+        # Updates -> Upgrade button runs `pveupgrade --shell` in. dpkg would
+        # then be killed mid-trigger and left half-configured, which blocks
+        # every later apt run. pve-manager's own postinst reloads for exactly
+        # this reason; PVE daemons re-exec on SIGHUP, so a reload still picks
+        # up the new Disks.pm and re-reads index.html.tpl.
+        # reload-or-try-restart is also a no-op when the unit is not running,
+        # so installing on a node that is mid-boot still cannot fail.
+        for unit in pvedaemon.service pveproxy.service; do
+            if [ -x /usr/bin/deb-systemd-invoke ]; then
+                deb-systemd-invoke reload-or-try-restart "$unit" || true
+            else
+                systemctl reload-or-try-restart "$unit" || true
             fi
         done
         ;;
