@@ -186,7 +186,7 @@ Two options. Both are idempotent and both reverse cleanly.
 git clone https://github.com/grioghar/proxmox-disk-io
 cd proxmox-disk-io
 ./packaging/build-deb.sh          # needs dpkg-deb; run it on the node
-apt install ./dist/pve-disk-io_1.0.0_all.deb
+apt install ./dist/pve-disk-io_1.0.2_all.deb
 ```
 
 **Prefer the package** for one specific reason: it registers a dpkg trigger on
