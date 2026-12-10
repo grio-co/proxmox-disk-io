@@ -54,9 +54,13 @@ do_patch() {
 
     grep -q 'Disks::IO' "$DISKS_PM" || { echo "failed to register the API subclass" >&2; exit 1; }
 
+    # Anchor on the pvemanagerlib.js tag whatever its query string is. It used
+    # to be exactly "?ver=[% version %]"; pve-manager 9.3 made it
+    # "?ver=[% version %]-[% manager_mtime %]", and an exact match on the old
+    # form silently stopped finding the line, so the panel never loaded.
     perl -0777 -i -pe '
         if (!/pve-disk-io\.js/) {
-            s{(^\s*<script type="text/javascript" src="/pve2/js/pvemanagerlib\.js\?ver=\[% version %\]"></script>\n)}
+            s{(^\s*<script type="text/javascript" src="/pve2/js/pvemanagerlib\.js[^"\n]*"></script>\n)}
              {$1    <script type="text/javascript" src="/pve2/js/pve-disk-io.js?ver=[% version %]"></script>\n}m;
         }
     ' "$INDEX_TPL"
